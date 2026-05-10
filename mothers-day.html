@@ -86,9 +86,7 @@
   <span class="audio-hint" id="audioHint">Play music</span>
 </div>
 
-<audio id="bgm" loop preload="none"
-  src="https://cdn.pixabay.com/audio/2022/03/10/audio_2c7e8a3c8e.mp3">
-</audio>
+<!-- Music synthesized via Web Audio API — no external file needed -->
 
 <script>
 /* ================================================================
@@ -335,42 +333,159 @@ class Petal {
 
   window.addEventListener('resize', resize);
 
-  /* ---- audio control ---- */
-  const bgm = document.getElementById('bgm');
+  /* ---- Web Audio API piano synthesizer ---- */
   const audioBtn = document.getElementById('audioBtn');
   const audioIcon = document.getElementById('audioIcon');
   const audioHint = document.getElementById('audioHint');
-  let playing = false;
+  let audioCtx = null;
+  let musicPlaying = false;
+  let melodyTimer = null;
+  let masterGain = null;
 
-  const playIcon = '<path d="M8 5v14l11-7z"/>';
-  const pauseIcon = '<path d="M6 4h4v16H6zM14 4h4v16h-4z"/>';
+  const playIcon   = '<path d="M8 5v14l11-7z"/>';
+  const pauseIcon  = '<path d="M6 4h4v16H6zM14 4h4v16h-4z"/>';
 
-  audioBtn.addEventListener('click', () => {
-    if (playing) {
-      bgm.pause();
+  // gentle pentatonic melody — [frequency, startBeat, durationBeats]
+  // beats at ~1.2s each (50 bpm), 8 beats per phrase
+  const BEAT = 1.1;
+  const melody = [
+    // C major pentatonic: C4 D4 E4 G4 A4 C5 D5 E5 G5
+    [262,  0, 1.5], [330,  1.5, 0.8], [392,  2.5, 1.0], [523,  4, 2.5],
+    [440,  7, 0.8], [392,  7.8, 0.8], [330,  9, 0.8], [262,  10, 2.5],
+    [294, 13, 1.3], [392, 14.5, 0.8], [494, 15.5, 0.8], [587, 16.5, 2.5],
+    [440, 20, 1.0], [523, 21, 0.8], [440, 22, 0.8], [392, 23, 2.0],
+    [330, 26, 1.3], [392, 27.5, 0.8], [523, 28.5, 1.0], [659, 30, 2.5],
+    [587, 34, 0.8], [523, 35, 0.8], [440, 36, 0.8], [392, 37, 2.5],
+    [330, 40, 1.3], [262, 41.5, 0.8], [330, 42.5, 1.0], [392, 44, 2.0],
+    [440, 46.5, 0.8], [392, 47.5, 0.8], [330, 48.5, 0.8], [262, 49.5, 3.0],
+  ];
+  const totalBeats = 52;
+
+  function playNote(freq, startTime, duration, vel) {
+    if (!audioCtx) return;
+    const t = audioCtx.currentTime + startTime;
+    const dur = duration * BEAT;
+
+    // Piano-like: 2 detuned sawtooth waves + sine sub
+    const osc1 = audioCtx.createOscillator();
+    const osc2 = audioCtx.createOscillator();
+    const osc3 = audioCtx.createOscillator();
+    osc1.type = 'triangle';
+    osc2.type = 'triangle';
+    osc3.type = 'sine';
+    osc1.frequency.value = freq;
+    osc2.frequency.value = freq * 1.005;
+    osc3.frequency.value = freq * 0.5;  // sub octave
+
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 800 + freq * 2;
+    filter.Q.value = 2;
+
+    const noteGain = audioCtx.createGain();
+    noteGain.gain.setValueAtTime(0, t);
+    noteGain.gain.linearRampToValueAtTime(vel * 0.4, t + 0.03);   // attack
+    noteGain.gain.linearRampToValueAtTime(vel * 0.25, t + 0.15);  // decay
+    noteGain.gain.linearRampToValueAtTime(vel * 0.2, t + dur * 0.6); // sustain
+    noteGain.gain.linearRampToValueAtTime(0.001, t + dur);         // release
+
+    osc1.connect(filter);
+    osc2.connect(filter);
+    osc3.connect(filter);
+    filter.connect(noteGain);
+    noteGain.connect(masterGain);
+
+    osc1.start(t);
+    osc2.start(t);
+    osc3.start(t);
+    osc1.stop(t + dur + 0.1);
+    osc2.stop(t + dur + 0.1);
+    osc3.stop(t + dur + 0.1);
+  }
+
+  function playMelodyPhrase(startBeat) {
+    if (!musicPlaying) return;
+    const offset = audioCtx.currentTime;
+    for (const [freq, beat, dur] of melody) {
+      const relBeat = beat - startBeat;
+      if (relBeat >= 0 && relBeat < totalBeats) {
+        playNote(freq, relBeat * BEAT, dur, 0.6 + Math.random() * 0.3);
+      }
+    }
+    const loopDelay = totalBeats * BEAT * 1000;
+    melodyTimer = setTimeout(() => playMelodyPhrase(0), loopDelay - 50);
+  }
+
+  // simple reverb via convolver-like delay network
+  function setupReverb() {
+    const delay1 = audioCtx.createDelay(0.15);
+    const delay2 = audioCtx.createDelay(0.23);
+    const delay3 = audioCtx.createDelay(0.31);
+    const fb1 = audioCtx.createGain();
+    const fb2 = audioCtx.createGain();
+    const fb3 = audioCtx.createGain();
+    fb1.gain.value = 0.15;
+    fb2.gain.value = 0.12;
+    fb3.gain.value = 0.10;
+
+    delay1.connect(fb1).connect(delay1);
+    delay1.connect(delay2);
+    delay2.connect(fb2).connect(delay2);
+    delay2.connect(delay3);
+    delay3.connect(fb3).connect(delay3);
+
+    const wet = audioCtx.createGain();
+    wet.gain.value = 0.35;
+    delay3.connect(wet);
+    return { input: delay1, wet, dry: audioCtx.createGain() };
+  }
+
+  function startMusic() {
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+
+    masterGain = audioCtx.createGain();
+    masterGain.gain.value = 0.14;
+
+    const reverb = setupReverb();
+    reverb.dry.gain.value = 0.7;
+
+    masterGain.connect(reverb.input);
+    masterGain.connect(reverb.dry);
+    reverb.wet.connect(audioCtx.destination);
+    reverb.dry.connect(audioCtx.destination);
+
+    musicPlaying = true;
+    playMelodyPhrase(0);
+  }
+
+  function stopMusic() {
+    musicPlaying = false;
+    if (melodyTimer) clearTimeout(melodyTimer);
+    if (audioCtx && audioCtx.state !== 'closed') {
+      audioCtx.suspend();
+    }
+  }
+
+  function updateUI() {
+    if (musicPlaying) {
+      audioIcon.innerHTML = pauseIcon;
+      audioHint.textContent = 'Pause music';
+    } else {
       audioIcon.innerHTML = playIcon;
       audioHint.textContent = 'Play music';
-    } else {
-      bgm.play().then(() => {
-        audioIcon.innerHTML = pauseIcon;
-        audioHint.textContent = 'Pause music';
-      }).catch(() => {
-        // autoplay blocked — gracefully ignore
-      });
     }
-    playing = !playing;
-  });
+  }
 
-  // update button state if audio plays via other means
-  bgm.addEventListener('play', () => {
-    playing = true;
-    audioIcon.innerHTML = pauseIcon;
-    audioHint.textContent = 'Pause music';
-  });
-  bgm.addEventListener('pause', () => {
-    playing = false;
-    audioIcon.innerHTML = playIcon;
-    audioHint.textContent = 'Play music';
+  audioBtn.addEventListener('click', () => {
+    if (musicPlaying) {
+      stopMusic();
+    } else {
+      startMusic();
+    }
+    updateUI();
   });
 
   /* ---- animation loop ---- */
