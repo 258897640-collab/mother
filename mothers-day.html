@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Happy Mother's Day</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    width: 100vw;
+    height: 100vh;
+    overflow: hidden;
+    background: #0a0010;
+    font-family: 'Georgia', serif;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  canvas { display: block; }
+
+  .audio-control {
+    position: fixed;
+    bottom: 32px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .audio-btn {
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    border: 2px solid rgba(255, 180, 200, 0.5);
+    background: rgba(255, 180, 200, 0.12);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.35s ease;
+    outline: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .audio-btn:hover {
+    border-color: rgba(255, 180, 200, 0.9);
+    background: rgba(255, 180, 200, 0.2);
+    box-shadow: 0 0 24px rgba(255, 160, 190, 0.4), 0 0 48px rgba(255, 140, 170, 0.2);
+    transform: scale(1.08);
+  }
+
+  .audio-btn:active { transform: scale(0.94); }
+
+  .audio-icon {
+    width: 20px;
+    height: 20px;
+    fill: rgba(255, 200, 220, 0.9);
+    transition: fill 0.3s ease;
+  }
+
+  .audio-hint {
+    color: rgba(255, 200, 220, 0.55);
+    font-size: 13px;
+    letter-spacing: 0.05em;
+    pointer-events: none;
+    transition: opacity 0.5s ease;
+  }
+</style>
+</head>
+<body>
+
+<canvas id="canvas"></canvas>
+
+<div class="audio-control">
+  <button class="audio-btn" id="audioBtn" aria-label="Play music">
+    <svg class="audio-icon" id="audioIcon" viewBox="0 0 24 24">
+      <path d="M8 5v14l11-7z"/>
+    </svg>
+  </button>
+  <span class="audio-hint" id="audioHint">Play music</span>
+</div>
+
+<audio id="bgm" loop preload="none"
+  src="https://cdn.pixabay.com/audio/2022/03/10/audio_2c7e8a3c8e.mp3">
+</audio>
+
+<script>
+/* ================================================================
+   Particle class — represents one light-dot that belongs to a letter
+   ================================================================ */
+class Particle {
+  constructor(tx, ty) {
+    this.tx = tx;          // target x
+    this.ty = ty;          // target y
+    // spawn from random position on screen
+    this.x = Math.random() * window.innerWidth;
+    this.y = Math.random() * window.innerHeight;
+    this.vx = 0;
+    this.vy = 0;
+    this.radius = 1.4 + Math.random() * 2.0;
+    this.baseHue = 320 + Math.random() * 30;   // pink-magenta range
+    this.baseSaturation = 70 + Math.random() * 30;
+    this.baseLightness = 60 + Math.random() * 30;
+    this.phase = Math.random() * Math.PI * 2;  // breathing phase
+    this.breathSpeed = 0.008 + Math.random() * 0.02;
+  }
+
+  update(mx, my, pressing, dt) {
+    const dx = this.tx - this.x;
+    const dy = this.ty - this.y;
+
+    if (pressing) {
+      const rdx = this.x - mx;
+      const rdy = this.y - my;
+      const dist = Math.sqrt(rdx * rdx + rdy * rdy);
+      const forceRadius = 130;
+      if (dist < forceRadius && dist > 0.1) {
+        const force = (1 - dist / forceRadius) * 2800;
+        const fx = (rdx / dist) * force;
+        const fy = (rdy / dist) * force;
+        this.vx += fx * dt;
+        this.vy += fy * dt;
+      }
+    }
+
+    // attraction to target
+    const attractStrength = 400;
+    this.vx += dx * attractStrength * dt;
+    this.vy += dy * attractStrength * dt;
+
+    // damping
+    this.vx *= 0.92;
+    this.vy *= 0.92;
+
+    this.x += this.vx * dt;
+    this.y += this.vy * dt;
+
+    // breathing glow
+    this.phase += this.breathSpeed;
+  }
+
+  draw(ctx) {
+    const glow = 0.5 + 0.5 * Math.sin(this.phase);
+    const alpha = 0.55 + glow * 0.45;
+    const radius = this.radius * (0.8 + glow * 0.6);
+
+    const hue = this.baseHue;
+    const lightness = this.baseLightness + glow * 20;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.shadowColor = `hsla(${hue}, ${this.baseSaturation}%, ${lightness}%, 0.9)`;
+    ctx.shadowBlur = radius * 5 + glow * 8;
+    ctx.fillStyle = `hsl(${hue}, ${this.baseSaturation}%, ${lightness}%)`;
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+/* ================================================================
+   Petal class — falling flower petals
+   ================================================================ */
+class Petal {
+  constructor(w, h) {
+    this.reset(w, h, true);
+  }
+
+  reset(w, h, initial) {
+    this.x = Math.random() * w;
+    this.y = initial ? Math.random() * -h : -30 - Math.random() * 80;
+    this.size = 8 + Math.random() * 20;          // petal length
+    this.width = this.size * (0.45 + Math.random() * 0.35);
+    this.alpha = 0.25 + Math.random() * 0.5;
+    this.speed = 0.4 + Math.random() * 1.2;       // fall speed
+    this.swingAmp = 1.5 + Math.random() * 3.5;    // horizontal sway amplitude
+    this.swingFreq = 0.008 + Math.random() * 0.02;
+    this.swingPhase = Math.random() * Math.PI * 2;
+    this.rotation = Math.random() * Math.PI * 2;
+    this.rotSpeed = (Math.random() - 0.5) * 0.03;
+    this.hue = 340 + Math.random() * 25;          // pink hues
+    this.saturation = 50 + Math.random() * 40;
+    this.lightness = 55 + Math.random() * 35;
+  }
+
+  update(w, h) {
+    this.y += this.speed;
+    this.swingPhase += this.swingFreq;
+    this.x += Math.sin(this.swingPhase) * this.swingAmp;
+    this.rotation += this.rotSpeed;
+    if (this.y > h + 50) this.reset(w, h, false);
+  }
+
+  draw(ctx) {
+    ctx.save();
+    ctx.globalAlpha = this.alpha;
+    ctx.translate(this.x, this.y);
+    ctx.rotate(this.rotation);
+    ctx.fillStyle = `hsl(${this.hue}, ${this.saturation}%, ${this.lightness}%)`;
+    // draw an ellipse shaped like a flower petal
+    ctx.beginPath();
+    ctx.ellipse(0, 0, this.width, this.size * 0.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // slightly darker center vein
+    ctx.fillStyle = `hsla(${this.hue}, ${this.saturation}%, ${this.lightness - 10}%, 0.3)`;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, this.width * 0.15, this.size * 0.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+/* ================================================================
+   Main application
+   ================================================================ */
+(function () {
+  const canvas = document.getElementById('canvas');
+  const ctx = canvas.getContext('2d');
+
+  const text = "Happy Mother's Day";
+  let W, H;
+  let particles = [];
+  let petals = [];
+  let mx = -9999, my = -9999;
+  let pressing = false;
+  let lastTime = performance.now();
+  const PETAL_COUNT = 60;
+
+  function resize() {
+    W = canvas.width = window.innerWidth;
+    H = canvas.height = window.innerHeight;
+    initParticles();
+    initPetals();
+  }
+
+  /* ---- compute target pixels from text via offscreen canvas ---- */
+  function getTextPixels() {
+    const off = document.createElement('canvas');
+    const octx = off.getContext('2d');
+
+    // choose font size relative to screen width
+    const baseFontSize = Math.min(W / 11, H / 5);
+    off.width = W;
+    off.height = H;
+    octx.fillStyle = '#fff';
+    octx.textAlign = 'center';
+    octx.textBaseline = 'middle';
+
+    // try bold fonts
+    const fonts = [
+      `900 ${baseFontSize}px "Georgia", "Times New Roman", serif`,
+      `900 ${baseFontSize}px "Arial Black", "Impact", sans-serif`,
+    ];
+    for (const f of fonts) {
+      octx.font = f;
+      const m = octx.measureText(text);
+      if (m.width < W * 0.95) break;
+    }
+    octx.font = `900 ${baseFontSize}px "Georgia", "Times New Roman", "Arial Black", serif`;
+    octx.fillText(text, W / 2, H / 2);
+
+    const imageData = octx.getImageData(0, 0, W, H);
+    const pixels = imageData.data;
+    const step = 3; // skip pixels to reduce particle count
+    const points = [];
+    for (let y = 0; y < H; y += step) {
+      for (let x = 0; x < W; x += step) {
+        const idx = (y * W + x) * 4;
+        if (pixels[idx + 3] > 128) {
+          points.push({ x, y });
+        }
+      }
+    }
+    return points;
+  }
+
+  function initParticles() {
+    particles = [];
+    const points = getTextPixels();
+    for (const p of points) {
+      particles.push(new Particle(p.x, p.y));
+    }
+  }
+
+  function initPetals() {
+    petals = [];
+    for (let i = 0; i < PETAL_COUNT; i++) {
+      petals.push(new Petal(W, H));
+    }
+  }
+
+  /* ---- event handlers ---- */
+  function getPos(e) {
+    if (e.touches) {
+      return { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    }
+    return { x: e.clientX, y: e.clientY };
+  }
+
+  canvas.addEventListener('mousedown', (e) => {
+    pressing = true;
+    const p = getPos(e);
+    mx = p.x; my = p.y;
+  });
+  canvas.addEventListener('mousemove', (e) => {
+    if (!pressing) return;
+    const p = getPos(e);
+    mx = p.x; my = p.y;
+  });
+  canvas.addEventListener('mouseup', () => { pressing = false; });
+  canvas.addEventListener('mouseleave', () => { pressing = false; });
+
+  canvas.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    pressing = true;
+    const p = getPos(e);
+    mx = p.x; my = p.y;
+  });
+  canvas.addEventListener('touchmove', (e) => {
+    e.preventDefault();
+    const p = getPos(e);
+    mx = p.x; my = p.y;
+  });
+  canvas.addEventListener('touchend', (e) => {
+    e.preventDefault();
+    pressing = false;
+  });
+
+  window.addEventListener('resize', resize);
+
+  /* ---- audio control ---- */
+  const bgm = document.getElementById('bgm');
+  const audioBtn = document.getElementById('audioBtn');
+  const audioIcon = document.getElementById('audioIcon');
+  const audioHint = document.getElementById('audioHint');
+  let playing = false;
+
+  const playIcon = '<path d="M8 5v14l11-7z"/>';
+  const pauseIcon = '<path d="M6 4h4v16H6zM14 4h4v16h-4z"/>';
+
+  audioBtn.addEventListener('click', () => {
+    if (playing) {
+      bgm.pause();
+      audioIcon.innerHTML = playIcon;
+      audioHint.textContent = 'Play music';
+    } else {
+      bgm.play().then(() => {
+        audioIcon.innerHTML = pauseIcon;
+        audioHint.textContent = 'Pause music';
+      }).catch(() => {
+        // autoplay blocked — gracefully ignore
+      });
+    }
+    playing = !playing;
+  });
+
+  // update button state if audio plays via other means
+  bgm.addEventListener('play', () => {
+    playing = true;
+    audioIcon.innerHTML = pauseIcon;
+    audioHint.textContent = 'Pause music';
+  });
+  bgm.addEventListener('pause', () => {
+    playing = false;
+    audioIcon.innerHTML = playIcon;
+    audioHint.textContent = 'Play music';
+  });
+
+  /* ---- animation loop ---- */
+  function drawBackground() {
+    const grad = ctx.createRadialGradient(W / 2, H * 0.4, 0, W / 2, H, H * 1.1);
+    grad.addColorStop(0, '#1a0a28');
+    grad.addColorStop(0.5, '#0d0018');
+    grad.addColorStop(1, '#050010');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  function loop(now) {
+    const dt = Math.min((now - lastTime) / 1000, 0.1); // cap delta
+    lastTime = now;
+
+    drawBackground();
+
+    // petals (behind particles)
+    for (const petal of petals) {
+      petal.update(W, H);
+      petal.draw(ctx);
+    }
+
+    // particles
+    for (const p of particles) {
+      p.update(mx, my, pressing, dt);
+      p.draw(ctx);
+    }
+
+    requestAnimationFrame(loop);
+  }
+
+  resize();
+  lastTime = performance.now();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
